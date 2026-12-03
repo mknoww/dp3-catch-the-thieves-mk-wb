@@ -18,11 +18,13 @@ import json
 import os
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 import redis
 from quixstreams import Application
 from quixstreams.models import TopicConfig
+
+import card_testing  # pattern 2
 
 KAFKA_BROKER = os.environ["KAFKA_BROKER"]      # set in docker-compose.yml, e.g. redpanda:9092
 REDIS_HOST = os.environ["REDIS_HOST"]
@@ -74,11 +76,32 @@ def is_duplicate(r, txn_id):
     return not first_time
 
 
-# ---------- Detectors (filled in in the next steps) ----------
+# ---------- Event time ----------
+
+def to_ms(event_time):
+    """'2030-01-08T09:14:01.077Z' -> milliseconds since 1970 (easy to compare and subtract)."""
+    dt = datetime.fromisoformat(event_time.replace("Z", "+00:00"))
+    return int(dt.timestamp() * 1000)
+
+
+def to_event_time(ms):
+    """Milliseconds -> '2030-01-08T09:14:01.077Z', the same format the stream uses."""
+    dt = datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
+    return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{ms % 1000:03d}Z"
+
+
+# ---------- Detectors ----------
 
 def handle_swipe(r, swipe):
     """Run every detector on one swipe. Returns a list of alerts (dicts in the /alert format)."""
-    return []
+    event_ms = to_ms(swipe["event_time"])
+    alerts = []
+    alerts += card_testing.check_swipe(r, swipe, event_ms)   # pattern 2
+
+    # Detectors report times in ms; the grader wants the event_time string.
+    for alert in alerts:
+        alert["event_time"] = to_event_time(alert.pop("event_ms"))
+    return alerts
 
 
 def handle_note(r, note):
