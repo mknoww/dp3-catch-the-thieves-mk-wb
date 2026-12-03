@@ -28,7 +28,7 @@ KAFKA_BROKER = os.environ["KAFKA_BROKER"]  # set in docker-compose.yml, e.g. red
 URL = f"{os.environ['WS_HOST']}/{os.environ['WS_ENDPOINT']}?token={os.environ['WS_TOKEN']}"
 
 TOPIC_NAME = "swipes"
-NUM_PARTITIONS = 1                       # one partition is enough if a single consumer keeps up
+NUM_PARTITIONS = int(os.environ.get("NUM_PARTITIONS", "2"))  # one consumer per partition (set in docker-compose.yml)
 TOPIC_RETENTION_MS = 1 * 60 * 60 * 1000  # 1 hour: longer than a round, short enough to stay small
 WAIT_TIMEOUT = 120    # seconds of silence allowed before BOS (rounds can be up to 20 minutes away)
 ROUND_TIMEOUT = 20    # seconds of silence allowed during a round (the stream sends 40+ msgs/sec)
@@ -109,15 +109,24 @@ def write_to_kafka():
             # Record what this producer received so the submitter can report events_received
             msg["events_received"] = stats["received"]
 
-        producer.produce(
-            topic=topic.name,
-            key=msg.get("card_id"),  # swipes and notes keyed by card; BOS/EOS have no key
-            value=raw if msg["type"] != "EOS" else json.dumps(msg),
-            on_delivery=on_delivery,
-            # No Kafka timestamp: event_time is in a future year and Redpanda rejects future timestamps.
-            # Consumers read event_time from the message value instead.
-        )
-        stats["produced"] += 1
+        if msg["type"] in ("BOS", "EOS"):
+            # Control messages go to EVERY partition, so every consumer sees them.
+            # Kafka keeps order within a partition, so when a consumer reads EOS on its
+            # partition it has already read every swipe that was written there before it.
+            value = json.dumps(msg)
+            for partition in range(NUM_PARTITIONS):
+                producer.produce(topic=topic.name, value=value, partition=partition, on_delivery=on_delivery)
+                stats["produced"] += 1
+        else:
+            producer.produce(
+                topic=topic.name,
+                key=msg.get("card_id"),  # swipes and notes keyed by card, so a card always lands on the same partition
+                value=raw,
+                on_delivery=on_delivery,
+                # No Kafka timestamp: event_time is in a future year and Redpanda rejects future timestamps.
+                # Consumers read event_time from the message value instead.
+            )
+            stats["produced"] += 1
 
         if msg["type"] == "EOS":
             remaining = producer.flush(timeout=30)

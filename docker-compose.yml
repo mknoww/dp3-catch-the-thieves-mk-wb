@@ -75,6 +75,7 @@ services:
       KAFKA_BROKER: redpanda:9092
       WS_HOST: ws://8zbjmo41-data.pods.uvarc.io
       WS_ENDPOINT: practice   # change to "production" for your one graded run
+      NUM_PARTITIONS: "2"     # partitions of the swipes topic; run one consumer per partition
       WS_TOKEN: ${WS_TOKEN:?Set WS_TOKEN in your shell first (see README)}
     volumes:
       - ./logs:/app/logs   # log files survive `docker compose down`
@@ -83,19 +84,37 @@ services:
     depends_on:
       redpanda:
         condition: service_healthy
-  consumer:
+  consumer-1:
     build: ./consumer
     pull_policy: build   # rebuild on every `docker compose up` so code changes are picked up
-    container_name: consumer
-    environment:
+    container_name: consumer-1
+    environment: &consumer_env
       KAFKA_BROKER: redpanda:9092
       REDIS_HOST: redis
       REDIS_PORT: "6379"
+      NUM_PARTITIONS: "2"   # must match the producer
+      CONSUMER_NAME: consumer-1
       GRADER_URL: http://8zbjmo41-data.pods.uvarc.io
       WS_TOKEN: ${WS_TOKEN:?Set WS_TOKEN in your shell first (see README)}
       NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}   # optional: only needed if you use the LLM for pattern 1
     volumes:
       - ./logs:/app/logs   # log files survive `docker compose down`
+    networks:
+      - dp3_network
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      redis:
+        condition: service_started
+  consumer-2:   # same code as consumer-1; Kafka gives each one its own partition of swipes
+    build: ./consumer
+    pull_policy: build
+    container_name: consumer-2
+    environment:
+      <<: *consumer_env
+      CONSUMER_NAME: consumer-2
+    volumes:
+      - ./logs:/app/logs
     networks:
       - dp3_network
     depends_on:
