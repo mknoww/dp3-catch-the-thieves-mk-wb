@@ -140,6 +140,7 @@ def finish_partition(r, producer, partition, eos):
         "consumer": CONSUMER_NAME,
         "round_id": round_info["round_id"],
         "events_received": eos.get("events_received"),  # added by the producer, needed for /submit
+        "student_id": eos.get("student_id"),            # added by the producer, needed for /submit
     }
     producer.produce(topic=ALERTS_TOPIC, value=json.dumps(done))
     producer.flush(timeout=10)

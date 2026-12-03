@@ -94,8 +94,6 @@ services:
       REDIS_PORT: "6379"
       NUM_PARTITIONS: "2"   # must match the producer
       CONSUMER_NAME: consumer-1
-      GRADER_URL: http://8zbjmo41-data.pods.uvarc.io
-      WS_TOKEN: ${WS_TOKEN:?Set WS_TOKEN in your shell first (see README)}
       NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}   # optional: only needed if you use the LLM for pattern 1
     volumes:
       - ./logs:/app/logs   # log files survive `docker compose down`
@@ -122,3 +120,19 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+  sender:   # reads fraud-alerts, POSTs each alert to the grader, then /submit at the end
+    build: ./sender
+    pull_policy: build
+    container_name: sender
+    environment:
+      KAFKA_BROKER: redpanda:9092
+      NUM_PARTITIONS: "2"   # how many DONE markers to wait for; must match the producer
+      GRADER_URL: http://8zbjmo41-data.pods.uvarc.io
+      WS_TOKEN: ${WS_TOKEN:?Set WS_TOKEN in your shell first (see README)}
+    volumes:
+      - ./logs:/app/logs
+    networks:
+      - dp3_network
+    depends_on:
+      redpanda:
+        condition: service_healthy

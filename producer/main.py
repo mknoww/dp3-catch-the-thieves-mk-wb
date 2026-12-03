@@ -39,6 +39,9 @@ inbox = queue.Queue()  # unbounded on purpose: never drop a message
 # Running totals, shared by both threads (each counter has a single writer, so no lock is needed)
 stats = {"received": 0, "produced": 0, "delivered": 0, "failed": 0}
 
+# student_id from the HELLO message; the submitter needs it for /submit
+hello_info = {"student_id": None}
+
 
 # One log file per run, e.g. logs/producer-practice-20261204-142000.log (./logs on the host, see docker-compose.yml)
 os.makedirs("logs", exist_ok=True)
@@ -108,6 +111,7 @@ def write_to_kafka():
         if msg["type"] == "EOS":
             # Record what this producer received so the submitter can report events_received
             msg["events_received"] = stats["received"]
+            msg["student_id"] = hello_info["student_id"]
 
         if msg["type"] in ("BOS", "EOS"):
             # Control messages go to EVERY partition, so every consumer sees them.
@@ -163,6 +167,7 @@ def read_stream():
 
                 if msg_type == "HELLO":
                     log(f"HELLO {raw}")  # not data: don't write it to Kafka
+                    hello_info["student_id"] = json.loads(raw).get("student_id")  # added to EOS for /submit
                     continue
 
                 inbox.put(raw)
