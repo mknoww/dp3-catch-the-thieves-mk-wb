@@ -25,6 +25,7 @@ from quixstreams import Application
 from quixstreams.models import TopicConfig
 
 import card_testing  # pattern 2
+import impossible_travel  # pattern 1
 
 KAFKA_BROKER = os.environ["KAFKA_BROKER"]      # set in docker-compose.yml, e.g. redpanda:9092
 REDIS_HOST = os.environ["REDIS_HOST"]
@@ -96,7 +97,8 @@ def handle_swipe(r, swipe):
     """Run every detector on one swipe. Returns a list of alerts (dicts in the /alert format)."""
     event_ms = to_ms(swipe["event_time"])
     alerts = []
-    alerts += card_testing.check_swipe(r, swipe, event_ms)   # pattern 2
+    alerts += impossible_travel.check_swipe(r, swipe, event_ms)  # pattern 1
+    alerts += card_testing.check_swipe(r, swipe, event_ms)       # pattern 2
 
     # Detectors report times in ms; the grader wants the event_time string.
     for alert in alerts:

@@ -7,23 +7,10 @@ from datetime import datetime, timezone
 import os
 CONSUMER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "consumer")
 sys.path.insert(0, CONSUMER)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import card_testing as ct
 
-class FakeRedis:
-    """Implements only the sorted-set commands card_testing.py uses."""
-    def __init__(self): self.z = {}
-    def zadd(self, k, mapping): self.z.setdefault(k, {}).update(mapping)
-    def expire(self, k, s): pass
-    def zrangebyscore(self, k, lo, hi, withscores=False):
-        items = sorted(((m, s) for m, s in self.z.get(k, {}).items() if lo <= s <= hi), key=lambda x: (x[1], x[0]))
-        return [(m.encode(), float(s)) for m, s in items]
-    def zcount(self, k, lo, hi): return sum(lo <= s <= hi for s in self.z.get(k, {}).values())
-    def pipeline(self): return FakePipe(self)
-
-class FakePipe:
-    def __init__(self, r): self.r, self.calls = r, []
-    def __getattr__(self, name): return lambda *a, **kw: self.calls.append((name, a, kw))
-    def execute(self): return [getattr(self.r, n)(*a, **kw) for n, a, kw in self.calls]
+from fake_redis import FakeRedis
 
 # Pull to_ms / to_event_time out of main.py without importing quixstreams
 src = open(os.path.join(CONSUMER, "main.py")).read()
