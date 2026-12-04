@@ -75,8 +75,8 @@ services:
     restart: on-failure:3   # if it crashes, reconnect (up to 3 times); it exits normally after EOS
     environment:
       KAFKA_BROKER: redpanda:9092
-      WS_HOST: ws://8zbjmo41-data.pods.uvarc.io
-      WS_ENDPOINT: practice   # change to "production" for your one graded run
+      WS_HOST: ${WS_HOST:-ws://8zbjmo41-data.pods.uvarc.io}   # override from the shell to use another stream server
+      WS_ENDPOINT: ${WS_ENDPOINT:-practice}   # graded run: WS_ENDPOINT=production docker compose up
       NUM_PARTITIONS: "2"     # partitions of the swipes topic; run one consumer per partition
       WS_TOKEN: ${WS_TOKEN:?Set WS_TOKEN in your shell first (see README)}
     volumes:
@@ -97,7 +97,6 @@ services:
       REDIS_PORT: "6379"
       NUM_PARTITIONS: "2"   # must match the producer
       CONSUMER_NAME: consumer-1
-      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}   # optional: only needed if you use the LLM for pattern 1
     volumes:
       - ./logs:/app/logs   # log files survive `docker compose down`
     networks:
@@ -132,7 +131,7 @@ services:
     environment:
       KAFKA_BROKER: redpanda:9092
       NUM_PARTITIONS: "2"   # how many DONE markers to wait for; must match the producer
-      GRADER_URL: http://8zbjmo41-data.pods.uvarc.io
+      GRADER_URL: ${GRADER_URL:-http://8zbjmo41-data.pods.uvarc.io}   # override from the shell to use another grader
       WS_TOKEN: ${WS_TOKEN:?Set WS_TOKEN in your shell first (see README)}
     volumes:
       - ./logs:/app/logs
