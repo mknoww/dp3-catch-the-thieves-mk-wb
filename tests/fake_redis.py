@@ -24,6 +24,10 @@ class FakeRedis:
         self.strings[key] = value
         return True
 
+    def get(self, key):
+        value = self.strings.get(key)
+        return None if value is None else str(value).encode()
+
     def expire(self, key, secs):
         pass
 

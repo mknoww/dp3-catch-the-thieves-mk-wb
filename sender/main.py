@@ -36,7 +36,7 @@ SUBMIT_FALLBACK_SECS = 45  # after the first DONE marker; leaves ~15 s of the 60
 REPORT_EVERY = 10          # seconds between metrics log lines
 
 # Running totals (only the main loop writes them)
-stats = {"alerts_read": 0, "alerts_sent": 0, "accepted": 0, "duplicates": 0, "rejected": 0}
+stats = {"alerts_read": 0, "alerts_sent": 0, "accepted": 0, "duplicates": 0, "rejected": 0, "errors": 0}
 
 # Per round: which partitions are DONE, when the first DONE arrived, and the DONE message itself
 done_partitions = {}   # round_id -> set of partitions
@@ -158,6 +158,20 @@ def check_fallback():
 
 # ---------- Main loop ----------
 
+def handle_message(msg):
+    """Send an alert or record a DONE marker. A bad message is logged and skipped, not fatal."""
+    try:
+        value = json.loads(msg.value())
+        if value.get("type") == "DONE":
+            if record_done(value):
+                submit(value["round_id"], "all partitions done")
+        else:
+            send_alert(value)
+    except Exception as e:
+        stats["errors"] += 1
+        log(f"ERROR skipping message at offset {msg.offset()}: {type(e).__name__}: {e}")
+
+
 def run():
     app = Application(
         broker_address=KAFKA_BROKER,
@@ -185,13 +199,7 @@ def run():
             if msg.error() is not None:
                 raise Exception(msg.error())
 
-            value = json.loads(msg.value())
-            if value.get("type") == "DONE":
-                if record_done(value):
-                    submit(value["round_id"], "all partitions done")
-            else:
-                send_alert(value)
-
+            handle_message(msg)
             consumer.store_offsets(msg)
 
 

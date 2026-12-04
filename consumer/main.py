@@ -38,9 +38,12 @@ ALERTS_TOPIC = "fraud-alerts"
 TOPIC_RETENTION_MS = 1 * 60 * 60 * 1000  # 1 hour, same as the producer
 DEDUP_TTL_SECS = 300   # duplicates arrive within 5 simulated seconds (well under 1 real second)
 REPORT_EVERY = 10      # seconds between metrics log lines
+REDIS_RETRIES = 5      # tries per message while Redis is unreachable, before giving up and restarting
+ROUND_KEY = "round:current"  # Redis copy of the round_id, so a restarted consumer still knows it
+ROUND_KEY_TTL_SECS = 60 * 60
 
 # Running totals. Only the main loop writes them; the reporter thread only reads them.
-stats = {"consumed": 0, "swipes": 0, "notes": 0, "duplicates": 0, "alerts": 0}
+stats = {"consumed": 0, "swipes": 0, "notes": 0, "duplicates": 0, "alerts": 0, "errors": 0}
 
 # Set from the BOS message. Every alert must carry the round_id.
 round_info = {"round_id": None}
@@ -118,10 +121,18 @@ def check_at_eos(r):
 
 # ---------- Writing to fraud-alerts ----------
 
-def send_alerts(producer, alerts):
+def current_round(r):
+    """The round_id from BOS. After a restart mid-round BOS was already read, so use Redis's copy."""
+    if round_info["round_id"] is None:
+        saved = r.get(ROUND_KEY)
+        round_info["round_id"] = saved.decode() if saved else None
+    return round_info["round_id"]
+
+
+def send_alerts(r, producer, alerts):
     """Write alerts to fraud-alerts. Each value is exactly the body the sender POSTs to /alert."""
     for alert in alerts:
-        alert["round_id"] = round_info["round_id"]
+        alert["round_id"] = current_round(r)
         producer.produce(
             topic=ALERTS_TOPIC,
             key=alert.get("card_id") or alert.get("merchant_id"),
@@ -132,7 +143,7 @@ def send_alerts(producer, alerts):
 
 def finish_partition(r, producer, partition, eos):
     """Called when EOS is read on one partition: final checks, then a DONE marker."""
-    send_alerts(producer, check_at_eos(r))
+    send_alerts(r, producer, check_at_eos(r))
 
     # The DONE marker goes after this consumer's last alert. fraud-alerts has one partition,
     # so the sender reads every one of these alerts before it reads the marker.
@@ -140,7 +151,7 @@ def finish_partition(r, producer, partition, eos):
         "type": "DONE",
         "partition": partition,
         "consumer": CONSUMER_NAME,
-        "round_id": round_info["round_id"],
+        "round_id": current_round(r),
         "events_received": eos.get("events_received"),  # added by the producer, needed for /submit
         "student_id": eos.get("student_id"),            # added by the producer, needed for /submit
     }
@@ -152,6 +163,56 @@ def finish_partition(r, producer, partition, eos):
 
 
 # ---------- Main loop ----------
+
+def process_message(r, producer, msg):
+    """Handle one message from swipes: a swipe, a cardholder note, BOS or EOS."""
+    value = json.loads(msg.value())
+    msg_type = value["type"]
+
+    if msg_type == "swipe":
+        if is_duplicate(r, value["txn_id"]):
+            stats["duplicates"] += 1
+        else:
+            stats["swipes"] += 1
+            send_alerts(r, producer, handle_swipe(r, value))
+
+    elif msg_type == "cardholder_note":
+        stats["notes"] += 1
+        handle_note(r, value)
+
+    elif msg_type == "BOS":
+        round_info["round_id"] = value["round_id"]
+        r.set(ROUND_KEY, value["round_id"], ex=ROUND_KEY_TTL_SECS)
+        log(f"BOS on partition {msg.partition()}: round {value['round_id']}")
+
+    elif msg_type == "EOS":
+        finish_partition(r, producer, msg.partition(), value)
+        # Keep running: if this consumer also owns the other partition (for example
+        # after a rebalance), it still needs to reach EOS there too.
+
+
+def handle_message(r, producer, msg):
+    """
+    process_message with error handling, so one problem can't stop the whole round:
+      - Redis unreachable: wait and retry the same message; after REDIS_RETRIES, exit
+        (docker-compose.yml restarts the container, which resumes from the last committed offset)
+      - anything else (bad JSON, a missing field, a bug in a detector): log it, skip this message
+    """
+    stats["consumed"] += 1
+    for attempt in range(1, REDIS_RETRIES + 1):
+        try:
+            process_message(r, producer, msg)
+            return
+        except redis.exceptions.ConnectionError as e:
+            log(f"Redis unreachable (try {attempt}/{REDIS_RETRIES}): {e}")
+            time.sleep(attempt)
+        except Exception as e:
+            stats["errors"] += 1
+            log(f"ERROR skipping message at partition {msg.partition()} offset {msg.offset()}: "
+                f"{type(e).__name__}: {e}")
+            return
+    raise RuntimeError("Redis still unreachable, exiting so Docker restarts this consumer")
+
 
 def on_assign(consumer, partitions):
     """Shows which partition(s) this consumer owns (from ds3022 06_kafka/partitions/consume.py)."""
@@ -190,34 +251,10 @@ def run():
             if msg is None:
                 continue
             if msg.error() is not None:
-                raise Exception(msg.error())
+                raise Exception(msg.error())  # Kafka itself is broken: exit, and Docker restarts us
 
-            value = json.loads(msg.value())
-            msg_type = value["type"]
-            stats["consumed"] += 1
-
-            if msg_type == "swipe":
-                if is_duplicate(r, value["txn_id"]):
-                    stats["duplicates"] += 1
-                else:
-                    stats["swipes"] += 1
-                    send_alerts(producer, handle_swipe(r, value))
-
-            elif msg_type == "cardholder_note":
-                stats["notes"] += 1
-                handle_note(r, value)
-
-            elif msg_type == "BOS":
-                round_info["round_id"] = value["round_id"]
-                log(f"BOS on partition {msg.partition()}: round {value['round_id']}")
-
-            elif msg_type == "EOS":
-                finish_partition(r, producer, msg.partition(), value)
-                # Keep running: if this consumer also owns the other partition (for example
-                # after a rebalance), it still needs to reach EOS there too.
-
+            handle_message(r, producer, msg)
             consumer.store_offsets(msg)
-
 
 if __name__ == "__main__":
     run()

@@ -62,6 +62,7 @@ services:
   redis:
     image: redis:8.10.2
     container_name: redis
+    restart: on-failure
     command: ["redis-server", "--maxmemory", "512mb", "--maxmemory-policy", "volatile-ttl"]
     ports:
       - 6379:6379
@@ -71,6 +72,7 @@ services:
     build: ./producer
     pull_policy: build   # rebuild on every `docker compose up` so code changes are picked up
     container_name: producer
+    restart: on-failure:3   # if it crashes, reconnect (up to 3 times); it exits normally after EOS
     environment:
       KAFKA_BROKER: redpanda:9092
       WS_HOST: ws://8zbjmo41-data.pods.uvarc.io
@@ -88,6 +90,7 @@ services:
     build: ./consumer
     pull_policy: build   # rebuild on every `docker compose up` so code changes are picked up
     container_name: consumer-1
+    restart: on-failure   # if it crashes mid-round, Docker starts it again and it resumes from Kafka
     environment: &consumer_env
       KAFKA_BROKER: redpanda:9092
       REDIS_HOST: redis
@@ -108,6 +111,7 @@ services:
     build: ./consumer
     pull_policy: build
     container_name: consumer-2
+    restart: on-failure   # if it crashes mid-round, Docker starts it again and it resumes from Kafka
     environment:
       <<: *consumer_env
       CONSUMER_NAME: consumer-2
@@ -124,6 +128,7 @@ services:
     build: ./sender
     pull_policy: build
     container_name: sender
+    restart: on-failure   # if it crashes mid-round, Docker starts it again and it resumes from Kafka
     environment:
       KAFKA_BROKER: redpanda:9092
       NUM_PARTITIONS: "2"   # how many DONE markers to wait for; must match the producer
