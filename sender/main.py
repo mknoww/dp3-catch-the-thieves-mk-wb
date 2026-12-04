@@ -197,7 +197,10 @@ def run():
             if msg is None:
                 continue
             if msg.error() is not None:
-                raise Exception(msg.error())
+                # Usually temporary (as in ds3022 06_kafka/partitions/consume.py): log it and keep polling
+                stats["errors"] += 1
+                log(f"Kafka error: {msg.error()}")
+                continue
 
             handle_message(msg)
             consumer.store_offsets(msg)
